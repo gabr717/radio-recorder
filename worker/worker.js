@@ -35,6 +35,11 @@ const DURATIONS = [
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
 
+const extractUrl = (text) => {
+  const m = String(text || "").match(/https?:\/\/\S+/);
+  return m ? m[0] : "";
+};
+
 const tg = async (env, method, payload) => {
   const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
     method: "POST",
@@ -118,7 +123,7 @@ async function handleUpdate(env, update) {
     if (data === "url") {
       return tg(env, "sendMessage", {
         chat_id: chatId,
-        text: "ابعت الرابط والمدة في رسالة واحدة، مثال:\nhttps://example.com/stream.mp3 60",
+        text: "ابعت رابط البث لوحده، وأنا هعرضلك المدد. (أو ابعته ومعاه المدة في رسالة واحدة: رابط 60)",
       });
     }
     if (data.startsWith("s:")) {
@@ -131,6 +136,20 @@ async function handleUpdate(env, update) {
     }
     if (data.startsWith("d:")) {
       const [, station, minutes] = data.split(":");
+      if (station === "url") {
+        // the url travels in the text of the message that carries these buttons
+        const url = extractUrl((cb.message && cb.message.text) || "");
+        if (!url) {
+          return tg(env, "sendMessage", { chat_id: chatId, text: "مش لاقي الرابط، ابعته تاني." });
+        }
+        const res = await dispatch(env, { station: "", url, minutes: Number(minutes), notify: true });
+        return tg(env, "sendMessage", {
+          chat_id: chatId,
+          text: res.ok
+            ? `بدأ التسجيل من الرابط — ${minutes} دقيقة.\nهيوصلك هنا أول ما يخلص.`
+            : `مش قادر أبدأ التسجيل (خطأ ${res.status}). جرّب تاني.`,
+        });
+      }
       const res = await dispatch(env, { station, minutes: Number(minutes), notify: true });
       return tg(env, "sendMessage", {
         chat_id: chatId,
@@ -171,13 +190,24 @@ async function handleUpdate(env, update) {
     });
   }
 
-  // free text: a stream url + minutes
-  const m = text.match(/(https?:\/\/\S+)\s+(\d+)/);
+  // free text: a stream url + minutes records straight away
+  const m = text.match(/(https?:\/\/\S+)\s+(\d+(?:\.\d+)?)/);
   if (m) {
     const res = await dispatch(env, { station: "", url: m[1], minutes: Number(m[2]), notify: true });
     return tg(env, "sendMessage", {
       chat_id: chatId,
       text: res.ok ? `بدأ التسجيل من الرابط — ${m[2]} دقيقة.` : `فشل البدء (${res.status}).`,
+    });
+  }
+
+  // a url on its own: ask for the duration with the same buttons as the stations
+  const lone = extractUrl(text);
+  if (lone && text.trim().split(/\s+/).length === 1) {
+    return tg(env, "sendMessage", {
+      chat_id: chatId,
+      text: `اختار المدة للرابط:\n${lone}`,
+      reply_markup: durationKeyboard("url"),
+      disable_web_page_preview: true,
     });
   }
 
