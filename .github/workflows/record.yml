@@ -171,3 +171,19 @@ jobs:
             -F "chat_id=$CHAT_ID" \
             -F "text=$MSG" \
             -F "file=@$f" | head -c 600
+
+  notify-failure:
+    needs: [plan, part1, part2, part3]
+    if: always() && (needs.part1.result == 'failure' || needs.part2.result == 'failure' || needs.part3.result == 'failure') && inputs.notify == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: tell the user the recording failed
+        env:
+          WORKER_URL: ${{ secrets.WORKER_NOTIFY_URL }}
+          WORKER_SECRET: ${{ secrets.WORKER_SECRET }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          MSG="❌ التسجيل فشل: ${{ inputs.station }}${{ inputs.url }} — ${{ inputs.minutes }} دقيقة. السبب: البث مش راجع صوت من سيرفر GitHub (غالبًا 403 أو البث واقف دلوقتي). جرّب تاني بعد شوية أو ابعت لينك تاني. تفاصيل: https://github.com/gabr717/radio-recorder/actions/runs/${{ github.run_id }}"
+          curl -sS -m 120 -X POST "$WORKER_URL/notify/$WORKER_SECRET" \
+            -F "chat_id=$CHAT_ID" \
+            -F "text=$MSG" | head -c 400
