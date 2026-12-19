@@ -129,48 +129,59 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - run: pip install -q requests
       - uses: actions/download-artifact@v4
         with:
           path: parts
           pattern: part*
           merge-multiple: true
-      - name: join parts (stream copy, no re-encoding)
+      - name: "single part - no join, no ffmpeg needed"
+        if: needs.plan.outputs.parts == '1'
         run: |
-          ls -l parts
+          f=$(ls parts/*.* | head -1)
+          cp "$f" "final.${f##*.}"
+          ls -l final.*
+      - name: "several parts - install ffmpeg and join (stream copy)"
+        if: needs.plan.outputs.parts != '1'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           first=$(ls parts/*.* | head -1)
           ext="${first##*.}"
           python3 radio.py concat --out "final.$ext" $(ls parts/*.$ext | sort)
-      - name: upload to gofile
+      - name: "deliver - small file straight to Telegram, gofile only for big ones"
         id: up
-        run: |
-          python3 radio.py upload --path "final."* | tee up.txt
-          link=$(grep GOFILE_LINK= up.txt | cut -d= -f2-)
-          size=$(du -h final.* | cut -f1)
-          echo "link=$link" >> "$GITHUB_OUTPUT"
-          echo "size=$size" >> "$GITHUB_OUTPUT"
-          {
-            echo "### التسجيل جاهز"
-            echo ""
-            echo "- اللينك: $link"
-            echo "- الحجم: $size"
-            echo "- المدة: ${{ inputs.minutes }} دقيقة"
-            echo "- الإذاعة: ${{ inputs.station }}${{ inputs.url }}"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: send on Telegram (through the radio bot worker)
-        if: inputs.notify == 'true'
         env:
           WORKER_URL: ${{ secrets.WORKER_NOTIFY_URL }}
           WORKER_SECRET: ${{ secrets.WORKER_SECRET }}
           CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           f=$(ls final.*)
-          MSG="تم التسجيل: ${{ inputs.station }}${{ inputs.url }} — ${{ inputs.minutes }} دقيقة (${{ steps.up.outputs.size }}) | ${{ steps.up.outputs.link }}"
-          curl -sS -m 600 -X POST "$WORKER_URL/notify/$WORKER_SECRET" \
-            -F "chat_id=$CHAT_ID" \
-            -F "text=$MSG" \
-            -F "file=@$f" | head -c 600
+          bytes=$(stat -c%s "$f")
+          mb=$(( bytes / 1024 / 1024 ))
+          MSG="تم التسجيل: ${{ inputs.station }}${{ inputs.url }} — ${{ inputs.minutes }} دقيقة (${mb} ميجا)"
+          if [ "$bytes" -le 47185920 ]; then
+            echo "small file: sending straight to Telegram"
+            curl -sS -m 900 -X POST "$WORKER_URL/notify/$WORKER_SECRET" \
+              -F "chat_id=$CHAT_ID" -F "text=$MSG" -F "file=@$f" | head -c 400
+            echo "size=${mb}MB" >> "$GITHUB_OUTPUT"
+          else
+            echo "big file: uploading to gofile"
+            python3 radio.py upload --path "$f" | tee up.txt
+            link=$(grep GOFILE_LINK= up.txt | cut -d= -f2-)
+            curl -sS -m 900 -X POST "$WORKER_URL/notify/$WORKER_SECRET" \
+              -F "chat_id=$CHAT_ID" -F "text=$MSG | $link" | head -c 400
+            echo "size=${mb}MB" >> "$GITHUB_OUTPUT"
+            echo "link=$link" >> "$GITHUB_OUTPUT"
+          fi
+      - name: summary
+        run: |
+          {
+            echo "### التسجيل جاهز"
+            echo ""
+            echo "- الحجم: ${{ steps.up.outputs.size }}"
+            echo "- المدة: ${{ inputs.minutes }} دقيقة"
+            echo "- الإذاعة: ${{ inputs.station }}${{ inputs.url }}"
+            echo "- لينك: ${{ steps.up.outputs.link }}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   notify-failure:
     needs: [plan, part1, part2, part3]
