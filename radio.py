@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,6 +52,49 @@ def find_station(key):
     return None
 
 
+def discover_urls(station):
+    """Follow a station's own page to its current stream url, so a changed link keeps working."""
+    import re as _re
+    conf = station.get("discover") or {}
+    page = conf.get("page")
+    pattern = conf.get("pattern")
+    if not page or not pattern:
+        return []
+    found = []
+
+    def _fetch(url):
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=25) as r:
+            return r.read().decode("utf-8", "ignore")
+
+    try:
+        html = _fetch(page)
+    except Exception as exc:  # noqa: BLE001
+        print("discover: page failed:", exc)
+        return []
+    rx = _re.compile(pattern)
+    for hit in rx.findall(html):
+        if hit not in found:
+            found.append(hit)
+    if not found:
+        for src in _re.findall(r'(?:src|href)="([^"]+\.js[^"]*)"', html)[:4]:
+            url = src if src.startswith("http") else urllib.parse.urljoin(page, src)
+            try:
+                js = _fetch(url)
+            except Exception:
+                continue
+            for hit in rx.findall(js):
+                if hit not in found:
+                    found.append(hit)
+            if found:
+                break
+    if found:
+        print("discover: found", found[0])
+    else:
+        print("discover: nothing found, using saved urls")
+    return found
+
+
 def urls_for(args):
     """Return (label, [urls]) for the requested station or url."""
     if args.url:
@@ -58,7 +102,9 @@ def urls_for(args):
     st = find_station(args.station)
     if not st:
         raise SystemExit("unknown station: %r (run: radio.py stations)" % args.station)
-    return st["name"], list(st["urls"])
+    discovered = discover_urls(st)
+    urls = discovered + [u for u in st["urls"] if u not in discovered]
+    return st["name"], urls
 
 
 def probe_codec(url, timeout=25):
