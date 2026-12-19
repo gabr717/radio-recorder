@@ -142,18 +142,30 @@ def record_one(url, seconds, out_path, fmt):
            "-i", url, "-t", str(seconds), "-map", "0:a:0", "-vn",
            "-c", "copy", "-f", fmt, out_path]
     print("REC start:", url, "->", out_path, "(%d s, fmt=%s)" % (seconds, fmt), flush=True)
-    # hard watchdog: a stalled stream must never hang the job until the 6h runner limit
-    limit = seconds + 150
-    try:
-        p = subprocess.run(cmd, timeout=limit)
-        rc = p.returncode
-    except subprocess.TimeoutExpired:
-        print("REC watchdog: ffmpeg hit %d s, killing it" % limit, flush=True)
-        subprocess.run(["pkill", "-f", out_path], capture_output=True)
-        rc = -9
+    started = time.time()
+    hard_limit = seconds + 150      # never hang the job
+    stall_limit = 45                # no bytes at all: give up on this url fast
+    proc = subprocess.Popen(cmd)
+    killed = ""
+    while proc.poll() is None:
+        time.sleep(3)
+        size = os.path.getsize(out_path) if os.path.exists(out_path) else 0
+        elapsed = time.time() - started
+        if size == 0 and elapsed > stall_limit:
+            killed = "stall"
+        elif elapsed > hard_limit:
+            killed = "watchdog"
+        if killed:
+            print("REC %s: killing ffmpeg after %.0f s (size=%d)" % (killed, elapsed, size), flush=True)
+            proc.kill()
+            try:
+                proc.wait(timeout=15)
+            except Exception:
+                pass
+            break
     size = os.path.getsize(out_path) if os.path.exists(out_path) else 0
     dur = file_duration(out_path) if size else 0
-    print("REC end: exit=%s size=%.1f MB duration=%.0f s" % (rc, size / 1e6, dur), flush=True)
+    print("REC end: exit=%s size=%.1f MB duration=%.0f s" % (proc.returncode, size / 1e6, dur), flush=True)
     if size < 50000:
         return False, dur
     return True, dur
