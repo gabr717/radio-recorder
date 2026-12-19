@@ -1,0 +1,168 @@
+name: record
+
+# Record an Egyptian radio stream at its original quality (stream copy, no re-encoding)
+# and deliver it as a gofile link (and on Telegram when the secrets are set).
+#
+# Run it from the Actions tab: "Run workflow" -> pick a station, set the minutes, press Run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      station:
+        description: "station id from stations.json (e.g. quran_cairo, nogoum, hits882)"
+        required: false
+        default: "quran_cairo"
+      url:
+        description: "direct stream url (overrides station; mp3/aac/m3u8)"
+        required: false
+        default: ""
+      minutes:
+        description: "duration in minutes (e.g. 2, 60, 420)"
+        required: true
+        default: "60"
+      notify:
+        description: "send the link on Telegram (true/false)"
+        required: false
+        default: "true"
+      label:
+        description: "optional label added to the file name"
+        required: false
+        default: ""
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.calc.outputs.parts }}
+      per: ${{ steps.calc.outputs.per }}
+    steps:
+      - id: calc
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          m = float("${{ inputs.minutes }}")
+          per = 300.0            # max minutes per job (GitHub kills a job at 6h)
+          parts = max(1, min(3, int(-(-m // per))))
+          print("parts=%d" % parts)
+          print("per=%s" % (m / parts))
+          PY
+
+  part1:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pip install -q requests
+      - name: record
+        run: |
+          python3 radio.py record \
+            --station "${{ inputs.station }}" --url "${{ inputs.url }}" \
+            --minutes "${{ needs.plan.outputs.per }}" \
+            --outdir out --name "part1${{ inputs.label && '-' || '' }}${{ inputs.label }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part1
+          path: out/
+          retention-days: 1
+          if-no-files-found: error
+
+  part2:
+    needs: [plan, part1]
+    if: needs.plan.outputs.parts >= 2 && needs.part1.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pip install -q requests
+      - name: record
+        run: |
+          python3 radio.py record \
+            --station "${{ inputs.station }}" --url "${{ inputs.url }}" \
+            --minutes "${{ needs.plan.outputs.per }}" \
+            --outdir out --name "part2${{ inputs.label && '-' || '' }}${{ inputs.label }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part2
+          path: out/
+          retention-days: 1
+          if-no-files-found: error
+
+  part3:
+    needs: [plan, part2]
+    if: needs.plan.outputs.parts >= 3 && needs.part2.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pip install -q requests
+      - name: record
+        run: |
+          python3 radio.py record \
+            --station "${{ inputs.station }}" --url "${{ inputs.url }}" \
+            --minutes "${{ needs.plan.outputs.per }}" \
+            --outdir out --name "part3${{ inputs.label && '-' || '' }}${{ inputs.label }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part3
+          path: out/
+          retention-days: 1
+          if-no-files-found: error
+
+  finish:
+    needs: [plan, part1, part2, part3]
+    if: always() && needs.part1.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pip install -q requests
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+          pattern: part*
+          merge-multiple: true
+      - name: join parts (stream copy, no re-encoding)
+        run: |
+          ls -l parts
+          first=$(ls parts/*.* | head -1)
+          ext="${first##*.}"
+          python3 radio.py concat --out "final.$ext" $(ls parts/*.$ext | sort)
+      - name: upload to gofile
+        id: up
+        run: |
+          python3 radio.py upload --path "final."* | tee up.txt
+          link=$(grep GOFILE_LINK= up.txt | cut -d= -f2-)
+          size=$(du -h final.* | cut -f1)
+          echo "link=$link" >> "$GITHUB_OUTPUT"
+          echo "size=$size" >> "$GITHUB_OUTPUT"
+          {
+            echo "### التسجيل جاهز"
+            echo ""
+            echo "- اللينك: $link"
+            echo "- الحجم: $size"
+            echo "- المدة: ${{ inputs.minutes }} دقيقة"
+            echo "- الإذاعة: ${{ inputs.station }}${{ inputs.url }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: send on Telegram
+        if: inputs.notify == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          MSG="تم التسجيل: ${{ inputs.station }}${{ inputs.url }} — ${{ inputs.minutes }} دقيقة (${{ steps.up.outputs.size }}) | ${{ steps.up.outputs.link }}"
+          python3 radio.py notify --text "$MSG" --path "final."* --title "تسجيل ${{ inputs.station }}"
