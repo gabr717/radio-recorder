@@ -20,7 +20,17 @@ const STATIONS = [
   ["damas", "دمشق راديو"],
 ];
 
-const DURATIONS = [2, 10, 30, 60, 180, 300, 420];
+const DURATIONS = [
+  [0.5, "٣٠ ثانية"],
+  [1, "دقيقة"],
+  [2, "دقيقتين"],
+  [10, "١٠ دقايق"],
+  [30, "٣٠ دقيقة"],
+  [60, "ساعة"],
+  [180, "٣ ساعات"],
+  [300, "٥ ساعات"],
+  [420, "٧ ساعات"],
+];
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
@@ -50,19 +60,16 @@ const stationKeyboard = () => {
   return { inline_keyboard: rows };
 };
 
-const durationKeyboard = (station) => ({
-  inline_keyboard: [
-    ...DURATIONS.map((m, i) =>
-      i % 3 === 0
-        ? DURATIONS.slice(i, i + 3).map((mm) => ({
-            text: `${mm} دقيقة`,
-            callback_data: `d:${station}:${mm}`,
-          }))
-        : [],
-    ).filter((r) => r.length),
-    [{ text: "🔙 الإذاعات", callback_data: "home" }],
-  ],
-});
+const durationKeyboard = (station) => {
+  const buttons = DURATIONS.map(([value, label]) => ({
+    text: label,
+    callback_data: `d:${station}:${value}`,
+  }));
+  const rows = [];
+  for (let i = 0; i < buttons.length; i += 3) rows.push(buttons.slice(i, i + 3));
+  rows.push([{ text: "🔙 الإذاعات", callback_data: "home" }]);
+  return { inline_keyboard: rows };
+};
 
 async function dispatch(env, { station, url, minutes, notify }) {
   const r = await fetch(
