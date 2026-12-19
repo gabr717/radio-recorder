@@ -144,7 +144,7 @@ def record_one(url, seconds, out_path, fmt):
     print("REC start:", url, "->", out_path, "(%d s, fmt=%s)" % (seconds, fmt), flush=True)
     started = time.time()
     hard_limit = seconds + 150      # never hang the job
-    stall_limit = 45                # no bytes at all: give up on this url fast
+    stall_limit = 25                # no bytes at all: give up on this url fast
     proc = subprocess.Popen(cmd)
     killed = ""
     while proc.poll() is None:
