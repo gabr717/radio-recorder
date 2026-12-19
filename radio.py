@@ -142,11 +142,19 @@ def record_one(url, seconds, out_path, fmt):
            "-i", url, "-t", str(seconds), "-map", "0:a:0", "-vn",
            "-c", "copy", "-f", fmt, out_path]
     print("REC start:", url, "->", out_path, "(%d s, fmt=%s)" % (seconds, fmt), flush=True)
-    p = subprocess.run(cmd)
+    # hard watchdog: a stalled stream must never hang the job until the 6h runner limit
+    limit = seconds + 150
+    try:
+        p = subprocess.run(cmd, timeout=limit)
+        rc = p.returncode
+    except subprocess.TimeoutExpired:
+        print("REC watchdog: ffmpeg hit %d s, killing it" % limit, flush=True)
+        subprocess.run(["pkill", "-f", out_path], capture_output=True)
+        rc = -9
     size = os.path.getsize(out_path) if os.path.exists(out_path) else 0
     dur = file_duration(out_path) if size else 0
-    print("REC end: exit=%s size=%.1f MB duration=%.0f s" % (p.returncode, size / 1e6, dur), flush=True)
-    if p.returncode != 0 or size < 50000:
+    print("REC end: exit=%s size=%.1f MB duration=%.0f s" % (rc, size / 1e6, dur), flush=True)
+    if size < 50000:
         return False, dur
     return True, dur
 
