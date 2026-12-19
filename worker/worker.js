@@ -1,0 +1,219 @@
+/**
+ * radio-recorder Telegram interface (Cloudflare Worker, webhook mode, free plan).
+ *
+ * Telegram -> Worker -> GitHub Actions (workflow_dispatch) -> recording -> gofile -> Telegram
+ *
+ * Required secrets (wrangler secret put ...):
+ *   BOT_TOKEN       Telegram bot token from @BotFather
+ *   GH_TOKEN        GitHub token with `repo` + `workflow` (dispatch + read runs)
+ *   GH_REPO         e.g. gabr717/radio-recorder
+ *   WEBHOOK_SECRET  random string, part of the webhook URL path
+ * Optional vars:
+ *   ALLOWED_CHAT_ID only answer this chat id (recommended)
+ *   WORKFLOW_FILE   default record.yml
+ */
+
+const STATIONS = [
+  ["quran_cairo", "القرآن الكريم من القاهرة"],
+  ["nogoum", "نجوم إف إم"],
+  ["hits882", "هيتس ٨٨.٢"],
+  ["r9090", "راديو ٩٠٩٠"],
+  ["mixfm", "ميكس إف إم ٨٧.٨"],
+  ["omk", "أم كلثوم"],
+  ["arabmix", "أراب ميكس"],
+  ["afasi", "مشاري العفاسي"],
+  ["yaser", "ياسر الدوسري"],
+  ["mustafa", "مصطفى إسماعيل"],
+  ["hussary", "الحصري"],
+  ["haggag", "علي حجاج"],
+  ["wayak", "راديو وياك"],
+  ["gowaya", "جوّايا"],
+  ["gouna", "الجونة"],
+  ["sotak", "صوتك"],
+  ["onsport", "أون سبورت"],
+  ["nogoum_cairo", "نجوم كايرو"],
+  ["elissa", "إليسا إف إم"],
+];
+
+const DURATIONS = [2, 10, 30, 60, 180, 300, 420];
+
+const tg = async (env, method, payload) => {
+  const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return r.json();
+};
+
+const stationName = (id) => (STATIONS.find((s) => s[0] === id) || [id, id])[1];
+
+const stationKeyboard = () => {
+  const rows = [];
+  for (let i = 0; i < STATIONS.length; i += 2) {
+    rows.push(
+      STATIONS.slice(i, i + 2).map(([id, name]) => ({
+        text: name,
+        callback_data: `s:${id}`,
+      })),
+    );
+  }
+  rows.push([{ text: "🔗 رابط بث مباشر", callback_data: "url" }]);
+  return { inline_keyboard: rows };
+};
+
+const durationKeyboard = (station) => ({
+  inline_keyboard: [
+    ...DURATIONS.map((m, i) =>
+      i % 3 === 0
+        ? DURATIONS.slice(i, i + 3).map((mm) => ({
+            text: `${mm} دقيقة`,
+            callback_data: `d:${station}:${mm}`,
+          }))
+        : [],
+    ).filter((r) => r.length),
+    [{ text: "🔙 الإذاعات", callback_data: "home" }],
+  ],
+});
+
+async function dispatch(env, { station, url, minutes, notify }) {
+  const r = await fetch(
+    `https://api.github.com/repos/${env.GH_REPO}/actions/workflows/${env.WORKFLOW_FILE || "record.yml"}/dispatches`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${env.GH_TOKEN}`,
+        accept: "application/vnd.github+json",
+        "content-type": "application/json",
+        "user-agent": "radio-recorder-worker",
+      },
+      body: JSON.stringify({
+        ref: "main",
+        inputs: {
+          station: station || "quran_cairo",
+          url: url || "",
+          minutes: String(minutes),
+          notify: notify ? "true" : "false",
+          label: "",
+        },
+      }),
+    },
+  );
+  if (r.status !== 204) {
+    return { ok: false, status: r.status, body: (await r.text()).slice(0, 300) };
+  }
+  return { ok: true };
+}
+
+async function handleUpdate(env, update) {
+  const msg = update.message;
+  const cb = update.callback_query;
+
+  if (cb) {
+    const chatId = cb.message.chat.id;
+    await tg(env, "answerCallbackQuery", { callback_query_id: cb.id });
+    const data = cb.data || "";
+    if (data === "home") {
+      return tg(env, "sendMessage", {
+        chat_id: chatId,
+        text: "اختار الإذاعة:",
+        reply_markup: stationKeyboard(),
+      });
+    }
+    if (data === "url") {
+      return tg(env, "sendMessage", {
+        chat_id: chatId,
+        text: "ابعت الرابط والمدة في رسالة واحدة، مثال:\nhttps://example.com/stream.mp3 60",
+      });
+    }
+    if (data.startsWith("s:")) {
+      const station = data.slice(2);
+      return tg(env, "sendMessage", {
+        chat_id: chatId,
+        text: `اختار المدة لـ${stationName(station)}:`,
+        reply_markup: durationKeyboard(station),
+      });
+    }
+    if (data.startsWith("d:")) {
+      const [, station, minutes] = data.split(":");
+      const res = await dispatch(env, { station, minutes: Number(minutes), notify: true });
+      return tg(env, "sendMessage", {
+        chat_id: chatId,
+        text: res.ok
+          ? `بدأ التسجيل: ${stationName(station)} — ${minutes} دقيقة.\nهيوصلك اللينك هنا أول ما يخلص.`
+          : `مش قادر أبدأ التسجيل (خطأ ${res.status}). جرّب تاني.`,
+      });
+    }
+  }
+
+  if (!msg || !msg.text) return { ok: true };
+  const chatId = msg.chat.id;
+  if (env.ALLOWED_CHAT_ID && String(chatId) !== String(env.ALLOWED_CHAT_ID)) {
+    return { ok: true };
+  }
+  const text = msg.text.trim();
+
+  if (text.startsWith("/start") || text === "/stations") {
+    return tg(env, "sendMessage", {
+      chat_id: chatId,
+      text: "بوت تسجيل الإذاعات 🎙\nاختار إذاعة من القايمة، وبعدها المدة.",
+      reply_markup: stationKeyboard(),
+    });
+  }
+
+  if (text.startsWith("/record")) {
+    // /record quran_cairo 60
+    const parts = text.split(/\s+/).slice(1);
+    const station = parts[0];
+    const minutes = Number(parts[1] || 60);
+    if (!station || !minutes) {
+      return tg(env, "sendMessage", { chat_id: chatId, text: "استخدم: /record quran_cairo 60" });
+    }
+    const res = await dispatch(env, { station, minutes, notify: true });
+    return tg(env, "sendMessage", {
+      chat_id: chatId,
+      text: res.ok ? `بدأ التسجيل: ${stationName(station)} — ${minutes} دقيقة.` : `فشل البدء (${res.status}).`,
+    });
+  }
+
+  // free text: a stream url + minutes
+  const m = text.match(/(https?:\/\/\S+)\s+(\d+)/);
+  if (m) {
+    const res = await dispatch(env, { station: "", url: m[1], minutes: Number(m[2]), notify: true });
+    return tg(env, "sendMessage", {
+      chat_id: chatId,
+      text: res.ok ? `بدأ التسجيل من الرابط — ${m[2]} دقيقة.` : `فشل البدء (${res.status}).`,
+    });
+  }
+
+  return tg(env, "sendMessage", {
+    chat_id: chatId,
+    text: "مش فاهم. ابعت /start لاختيار إذاعة، أو رابط بث ومدة، مثال:\nhttps://example.com/live.mp3 30",
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/") {
+      return new Response("radio-recorder worker: ok\n", { status: 200 });
+    }
+    if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
+    if (env.WEBHOOK_SECRET && url.pathname !== `/telegram/${env.WEBHOOK_SECRET}`) {
+      return new Response("not found", { status: 404 });
+    }
+    let update;
+    try {
+      update = await request.json();
+    } catch {
+      return new Response("bad request", { status: 400 });
+    }
+    try {
+      await handleUpdate(env, update);
+    } catch (e) {
+      // never fail the webhook: Telegram would retry
+      console.error("handler error", e && e.stack ? e.stack : String(e));
+    }
+    return new Response("ok", { status: 200 });
+  },
+};
