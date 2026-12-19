@@ -23,6 +23,21 @@
     ]
   },
   {
+    "id": "sawt_al_arab",
+    "name": "صوت العرب",
+    "urls": [
+      "http://66.70.249.70:5828/stream"
+    ]
+  },
+  {
+    "id": "general_programme",
+    "name": "البرنامج العام",
+    "urls": [
+      "https://livestreaming5.onlinehorizons.net/hls-live/pernamegaam/_definst_/liveevent/livestream.m3u8",
+      "https://livestreaming5.onlinehorizons.net/hls-live/pernamegaam/_definst_/liveevent/liveevent.m3u8"
+    ]
+  },
+  {
     "id": "damas",
     "name": "دمشق راديو",
     "urls": [
