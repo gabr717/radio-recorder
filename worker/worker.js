@@ -17,6 +17,8 @@ const STATIONS = [
   ["quran_misrquran", "القرآن الكريم — misrquran"],
   ["quran_lebanon", "القرآن الكريم — لبنان"],
   ["quran_saudi", "القرآن الكريم — السعودية"],
+  ["sawt_al_arab", "صوت العرب"],
+  ["general_programme", "البرنامج العام"],
   ["damas", "دمشق راديو"],
 ];
 
