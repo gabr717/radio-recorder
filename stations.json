@@ -16,7 +16,11 @@
     "urls": [
       "https://audio.osina.cloud:7987/stream",
       "https://stream.zeno.fm/1fatuk10fkhvv"
-    ]
+    ],
+    "discover": {
+      "page": "https://www.quranstream.me/data/config.json",
+      "pattern": "https://audio\\.osina\\.cloud[0-9:]*/[^\"']+"
+    }
   },
   {
     "id": "quran_saudi",
