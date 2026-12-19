@@ -158,11 +158,16 @@ jobs:
             echo "- المدة: ${{ inputs.minutes }} دقيقة"
             echo "- الإذاعة: ${{ inputs.station }}${{ inputs.url }}"
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: send on Telegram
+      - name: send on Telegram (through the radio bot worker)
         if: inputs.notify == 'true'
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WORKER_URL: ${{ secrets.WORKER_NOTIFY_URL }}
+          WORKER_SECRET: ${{ secrets.WORKER_SECRET }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
+          f=$(ls final.*)
           MSG="تم التسجيل: ${{ inputs.station }}${{ inputs.url }} — ${{ inputs.minutes }} دقيقة (${{ steps.up.outputs.size }}) | ${{ steps.up.outputs.link }}"
-          python3 radio.py notify --text "$MSG" --path "final."* --title "تسجيل ${{ inputs.station }}"
+          curl -sS -m 600 -X POST "$WORKER_URL/notify/$WORKER_SECRET" \
+            -F "chat_id=$CHAT_ID" \
+            -F "text=$MSG" \
+            -F "file=@$f" | head -c 600
