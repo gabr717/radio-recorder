@@ -142,10 +142,11 @@ async function handleUpdate(env, update) {
           return tg(env, "sendMessage", { chat_id: chatId, text: "مش لاقي الرابط، ابعته تاني." });
         }
         const res = await dispatch(env, { station: "", url, minutes: Number(minutes), notify: true });
+        const eta = Math.ceil(Number(minutes) + 2);
         return tg(env, "sendMessage", {
           chat_id: chatId,
           text: res.ok
-            ? `بدأ التسجيل من الرابط — ${minutes} دقيقة.\nهيوصلك هنا أول ما يخلص.`
+            ? `بدأ التسجيل من الرابط — ${minutes} دقيقة.\nالمتوقع خلال ~${eta} دقيقة.`
             : `مش قادر أبدأ التسجيل (خطأ ${res.status}). جرّب تاني.`,
         });
       }
