@@ -37,6 +37,9 @@ const STATIONS = [
 
 const DURATIONS = [2, 10, 30, 60, 180, 300, 420];
 
+const json = (obj, status = 200) =>
+  new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
+
 const tg = async (env, method, payload) => {
   const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
     method: "POST",
@@ -197,6 +200,52 @@ export default {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/") {
       return new Response("radio-recorder worker: ok\n", { status: 200 });
+    }
+    // Delivery from the GitHub Action: the workflow posts the file here and this worker
+    // sends it from the radio bot, so everything the user sees comes from one bot.
+    if (request.method === "POST" && env.WEBHOOK_SECRET && url.pathname === `/notify/${env.WEBHOOK_SECRET}`) {
+      const ct = request.headers.get("content-type") || "";
+      let chatId, text, file;
+      if (ct.includes("multipart/form-data")) {
+        const form = await request.formData();
+        chatId = form.get("chat_id");
+        text = String(form.get("text") || "");
+        file = form.get("file");
+      } else {
+        const body = await request.json();
+        chatId = body.chat_id;
+        text = String(body.text || "");
+      }
+      const chat = chatId || env.ALLOWED_CHAT_ID;
+      if (file && typeof file === "object" && file.size && file.size <= 45 * 1024 * 1024) {
+        const fd = new FormData();
+        fd.append("chat_id", String(chat));
+        fd.append("caption", text.slice(0, 1000));
+        fd.append("title", file.name || "recording");
+        fd.append("audio", file, file.name || "recording.mp3");
+        const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendAudio`, { method: "POST", body: fd });
+        const jr = await r.json();
+        if (jr.ok) return json({ ok: true, sent: "audio", message_id: jr.result && jr.result.message_id });
+        console.log("sendAudio failed", JSON.stringify(jr).slice(0, 300));
+      }
+      const res = await tg(env, "sendMessage", { chat_id: String(chat), text: text.slice(0, 4000) });
+      return json(res);
+    }
+
+    // One-time self-setup: registers this worker as the bot's webhook and reports the bot identity.
+    if (request.method === "GET" && env.WEBHOOK_SECRET && url.pathname === `/admin/${env.WEBHOOK_SECRET}/setup`) {
+      const hook = `https://${url.host}/telegram/${env.WEBHOOK_SECRET}`;
+      const set = await tg(env, "setWebhook", {
+        url: hook,
+        allowed_updates: ["message", "callback_query"],
+        drop_pending_updates: true,
+      });
+      const me = await tg(env, "getMe", {});
+      const info = await tg(env, "getWebhookInfo", {});
+      return new Response(JSON.stringify({ hook, set, me: me.result, webhook: info.result }, null, 2), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
     }
     if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
     if (env.WEBHOOK_SECRET && url.pathname !== `/telegram/${env.WEBHOOK_SECRET}`) {
