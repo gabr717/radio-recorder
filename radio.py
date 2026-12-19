@@ -114,7 +114,7 @@ def cmd_record(args):
         fmt, ext = pick_format(url)
         out_path = os.path.join(args.outdir, args.name + ext)
         ok, dur = record_one(url, seconds, out_path, fmt)
-        if ok and dur >= max(30, seconds * 0.85):
+        if ok and dur >= max(12, seconds * 0.8):
             print("OK %s | %s | %.1f MB | %.0f s" % (label, url, os.path.getsize(out_path) / 1e6, dur))
             print("OUTPUT_PATH=%s" % out_path)
             print("STATION=%s" % label)
